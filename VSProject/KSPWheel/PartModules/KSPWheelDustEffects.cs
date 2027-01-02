@@ -70,8 +70,59 @@ namespace KSPWheel
 
         private float dustPower = 1f;
 
-        private ParticleSystem[] dustEmitters;
-        private ParticleSystem[] waterEmitters;
+        /// <summary>
+        /// Particle system along with its current settings, so that those are only changed when needed.  Changing them is slow.
+        /// </summary>
+        private class Emitter
+        {
+            public readonly ParticleSystem particles;
+            public readonly Transform transform;
+            private bool emitting = false;
+            private Color color = Color.white;
+
+            public Emitter(string name, Transform parent, Material material)
+            {
+                GameObject obj = new GameObject(name);
+                transform = obj.transform;
+                transform.parent = parent;
+                transform.position = parent.position;
+                transform.rotation = parent.rotation;
+                particles = obj.AddComponent<ParticleSystem>();
+                particles.ext_setMaterial(material);
+                particles.ext_setCoordinateSpace(ParticleSystemSimulationSpace.World);
+                particles.ext_setInheritVelocity(true);
+                particles.ext_setNoiseEnabled(true);
+                particles.ext_setCone(10);
+                particles.ext_setSpeed(0f, 0f);
+                particles.ext_setSize(8f, 12f);
+                particles.ext_setSizeGrow(0.25f, 1f);
+                particles.ext_setupColorGradient();
+                particles.ext_setupVelocity();
+                particles.ext_setColor(color);
+                particles.ext_setEmissionEnable(emitting);
+            }
+
+            public void setEmitting(bool value)
+            {
+                if (emitting == value) { return; }
+                emitting = value;
+                particles.ext_setEmissionEnable(value);
+            }
+
+            public void setColor(Color value)
+            {
+                if (color.r == value.r && color.g == value.g && color.b == value.b && color.a == value.a) { return; }
+                color = value;
+                particles.ext_setColor(value);
+            }
+        }
+
+        private Emitter[] dustEmitters;
+        private Emitter[] waterEmitters;//each is null until its wheel first touches water
+        private Material waterMaterial;
+
+        private Vessel dustCameraVessel;
+        private KSPWheelDustCamera dustCamera;
 
         public override void OnStart(StartState state)
         {
@@ -99,8 +150,8 @@ namespace KSPWheel
                 int len = dustEmitters.Length;
                 for (int i = 0; i < len; i++)
                 {
-                    GameObject.Destroy(dustEmitters[i].gameObject);
-                    GameObject.Destroy(waterEmitters[i].gameObject);
+                    GameObject.Destroy(dustEmitters[i].transform.gameObject);
+                    if (waterEmitters[i] != null) { GameObject.Destroy(waterEmitters[i].transform.gameObject); }
                 }
                 dustEmitters = null;
                 waterEmitters = null;
@@ -118,10 +169,15 @@ namespace KSPWheel
                 int len = dustEmitters.Length;
                 for (int i = 0; i < len; i++)
                 {
-                    dustEmitters[i].ext_setEmissionEnable(false);
-                    waterEmitters[i].ext_setEmissionEnable(false);
+                    stopEmitters(i);
                 }
             }
+        }
+
+        private void stopEmitters(int index)
+        {
+            dustEmitters[index].setEmitting(false);
+            if (waterEmitters[index] != null) { waterEmitters[index].setEmitting(false); }
         }
 
         private void onGameUnpause()
@@ -136,27 +192,24 @@ namespace KSPWheel
             int len = dustEmitters.Length;
             for (int i = 0; i < len; i++)
             {
-                ParticleSystem.Particle[] ps = new ParticleSystem.Particle[dustEmitters[i].main.maxParticles];
-                dustEmitters[i].GetParticles(ps);
-                int len2 = dustEmitters[i].particleCount;
-                for (int k = 0; k < len2; k++)
-                {
-                    Vector3 pos = ps[k].position;
-                    pos += (n - o);
-                    ps[k].position = pos;
-                }
-                dustEmitters[i].SetParticles(ps, len2);
-
-                waterEmitters[i].GetParticles(ps);
-                len2 = waterEmitters[i].particleCount;
-                for (int k = 0; k < len2; k++)
-                {
-                    Vector3 pos = ps[k].position;
-                    pos += (n - o);
-                    ps[k].position = pos;
-                }
-                waterEmitters[i].SetParticles(ps, len2);
+                shiftParticles(dustEmitters[i].particles, n - o);
+                if (waterEmitters[i] != null) { shiftParticles(waterEmitters[i].particles, n - o); }
             }
+        }
+
+        private static void shiftParticles(ParticleSystem particles, Vector3d shift)
+        {
+            int len = particles.particleCount;
+            if (len == 0) { return; }
+            ParticleSystem.Particle[] ps = new ParticleSystem.Particle[particles.main.maxParticles];
+            particles.GetParticles(ps);
+            for (int i = 0; i < len; i++)
+            {
+                Vector3 pos = ps[i].position;
+                pos += shift;
+                ps[i].position = pos;
+            }
+            particles.SetParticles(ps, len);
         }
 
         internal override void preWheelFrameUpdate()
@@ -177,72 +230,45 @@ namespace KSPWheel
         private void setupDustEmitters()
         {
             int len = controller.wheelData.Length;
-            dustEmitters = new ParticleSystem[len];
-            waterEmitters = new ParticleSystem[len];
+            dustEmitters = new Emitter[len];
+            waterEmitters = new Emitter[len];
+            Material dustMaterial = createMaterial(dustParticleTexture);
+            for (int i = 0; i < len; i++) { dustEmitters[i] = new Emitter("DustEmitter", controller.wheelData[i].wheel.transform, dustMaterial); }
+        }
 
-            Texture2D dustParticleTexture = GameDatabase.Instance.GetTexture(this.dustParticleTexture, false);
-            Texture2D waterParticleTexture = GameDatabase.Instance.GetTexture(this.waterParticleTexture, false);
+        private static Material createMaterial(string texture)
+        {
+            Material material = new Material(Shader.Find("Legacy Shaders/Particles/Additive (Soft)"));
+            material.mainTexture = GameDatabase.Instance.GetTexture(texture, false);
+            return material;
+        }
 
-            Shader particleShader = Shader.Find("Legacy Shaders/Particles/Additive (Soft)");
-
-            Material dustMaterial = new Material(particleShader);
-            dustMaterial.mainTexture = dustParticleTexture;
-
-            Material waterMaterial = new Material(particleShader);
-            waterMaterial.mainTexture = waterParticleTexture;
-
-            for (int i = 0; i < len; i++)
+        private Emitter getWaterEmitter(int index)
+        {
+            if (waterEmitters[index] == null)
             {
-                //setup dust particle emitter, including all persistent parameters
-                GameObject dustParticleObject = new GameObject("DustEmitter");
-                dustParticleObject.transform.parent = controller.wheelData[i].wheel.transform;
-                dustParticleObject.transform.position = controller.wheelData[i].wheel.transform.position;
-                dustParticleObject.transform.rotation = controller.wheelData[i].wheel.transform.rotation;
-                ParticleSystem dustParticleSystem = dustParticleObject.AddComponent<ParticleSystem>();
-                dustEmitters[i] = dustParticleSystem;
-                dustEmitters[i].ext_setMaterial(dustMaterial);
-                dustEmitters[i].ext_setCoordinateSpace(ParticleSystemSimulationSpace.World);
-                dustEmitters[i].ext_setInheritVelocity(true);
-                dustEmitters[i].ext_setNoiseEnabled(true);
-                dustEmitters[i].ext_setCone(10);
-                dustEmitters[i].ext_setSpeed(0f, 0f);
-                dustEmitters[i].ext_setSize(8f, 12f);
-                dustEmitters[i].ext_setSizeGrow(0.25f, 1f);
-                dustEmitters[i].ext_setupColorGradient();
-                dustEmitters[i].ext_setColor(Color.white);
-                dustEmitters[i].ext_setEmissionEnable(false);
-
-                //setup water particle emitter, including all persistent parameters
-                GameObject waterParticleObject = new GameObject("WaterEmitter");
-                waterParticleObject.transform.parent = wheel.transform;
-                waterParticleObject.transform.position = wheel.transform.position;
-                waterParticleObject.transform.rotation = wheel.transform.rotation;
-                ParticleSystem waterParticleSystem = waterParticleObject.AddComponent<ParticleSystem>();
-                waterEmitters[i] = waterParticleSystem;
-                waterEmitters[i].ext_setMaterial(waterMaterial);
-                waterEmitters[i].ext_setCoordinateSpace(ParticleSystemSimulationSpace.World);
-                waterEmitters[i].ext_setInheritVelocity(true);
-                waterEmitters[i].ext_setNoiseEnabled(true);
-                waterEmitters[i].ext_setCone(10);
-                waterEmitters[i].ext_setSpeed(0f, 0f);
-                waterEmitters[i].ext_setSize(8f, 12f);
-                waterEmitters[i].ext_setSizeGrow(0.25f, 1f);
-                waterEmitters[i].ext_setupColorGradient();
-                waterEmitters[i].ext_setColor(Color.white);
-                waterEmitters[i].ext_setEmissionEnable(false);
+                if (waterMaterial == null) { waterMaterial = createMaterial(waterParticleTexture); }
+                waterEmitters[index] = new Emitter("WaterEmitter", wheel.transform, waterMaterial);
             }
+            return waterEmitters[index];
         }
 
         private void updateDustEmission()
         {
             if (!dustEnabled) { return; }
-            //TODO remove this per-tick component lookup; source say to cache the vessel->module map in a static map in the vessel-module class; add/remove by the start/etc methods on the vessel-module
-            KSPWheelDustCamera cm = vessel.GetComponent<KSPWheelDustCamera>();
-            Color color = cm.cameraColor;
+            if (dustCamera == null || dustCameraVessel != vessel)//vessel changes when docking or decoupling
+            {
+                dustCameraVessel = vessel;
+                dustCamera = vessel.GetComponent<KSPWheelDustCamera>();
+            }
+            Color color = dustCamera.cameraColor;
 
             int len = dustEmitters.Length;
 
             Vector3 antiGravity = (-vessel.gravityForPos).normalized;
+            //emitters always point upwards, calculated when the first one needs it
+            Quaternion rotation = Quaternion.identity;
+            bool hasRotation = false;
 
             KSPWheelCollider wheel;
             KSPWheelBase.KSPWheelData data;
@@ -254,55 +280,51 @@ namespace KSPWheel
             {
                 data = controller.wheelData[i];
                 wheel = data.wheel;
-                if (dustPower <= 0)//dust disabled via game settings, really should never branch to this, but might if someone set dust to enabled, with dust power at zero
+                bool onGround = !data.waterMode && wheel.isGrounded && wheel.wheelLocalVelocity.magnitude >= minDustSpeed;
+                if (dustPower <= 0 || (!data.waterMode && !onGround))//dust disabled via game settings, or not grounded or wheel velocity is below threshold
                 {
-                    dustEmitters[i].ext_setEmissionEnable(false);
-                    waterEmitters[i].ext_setEmissionEnable(false);
+                    stopEmitters(i);
+                    continue;
                 }
-                else if (data.waterMode)
+                if (!hasRotation)
                 {
-                    waterEmitters[i].ext_setColor(color);
+                    hasRotation = true;
+                    if (antiGravity != Vector3.zero) { rotation = Quaternion.LookRotation(antiGravity, Vector3.forward); }
+                }
+                if (data.waterMode)
+                {
+                    Emitter emitter = getWaterEmitter(i);
+                    emitter.setColor(color);
                     springForce = data.waterEffectSize * 0.25f;//0.25f mult is correction for changes between unity 5.4 / 2017.1.3
                     mult = data.waterEffectForce * dustSpeedMult;
-                    waterEmitters[i].transform.position = data.waterEffectPos;
-                    waterEmitters[i].transform.rotation = wheel.transform.rotation;
-                    waterEmitters[i].transform.LookAt(waterEmitters[i].transform.position + antiGravity, Vector3.forward);
+                    emitter.transform.SetPositionAndRotation(data.waterEffectPos, rotation);
                     if (mult > 0)
                     {
-                        waterEmitters[i].ext_setVelocity(antiGravity * mult, Vector3.zero);
-                        waterEmitters[i].ext_setEmissionMinMax(dustMinEmission * dustPower, dustMaxEmission * dustPower);
-                        waterEmitters[i].ext_setSize(dustMinSize * springForce * dustPower, dustMaxSize * springForce * dustPower);
-                        waterEmitters[i].ext_setEmissionEnable(true);
+                        emitter.particles.ext_setVelocity(antiGravity * mult);
+                        emitter.particles.ext_setEmissionMinMax(dustMinEmission * dustPower, dustMaxEmission * dustPower);
+                        emitter.particles.ext_setSize(dustMinSize * springForce * dustPower, dustMaxSize * springForce * dustPower);
                     }
-                    else
-                    {
-                        waterEmitters[i].ext_setEmissionEnable(false);
-                    }
-                    dustEmitters[i].ext_setEmissionEnable(false);
+                    emitter.setEmitting(mult > 0);
+                    dustEmitters[i].setEmitting(false);
                 }
-                else if (wheel.isGrounded && wheel.wheelLocalVelocity.magnitude >= minDustSpeed)
+                else
                 {
-                    dustEmitters[i].ext_setColor(color);
+                    Emitter emitter = dustEmitters[i];
+                    emitter.setColor(color);
                     springForce = wheel.springForce * 0.025f * dustForceMult;
                     speedForce = Mathf.Clamp(Mathf.Abs(wheel.wheelLocalVelocity.z) / maxDustSpeed, 0, 1);
                     slipForce = Mathf.Clamp(Mathf.Abs(wheel.wheelLocalVelocity.x) / maxDustSpeed, 0, 1);
                     mult = Mathf.Sqrt(speedForce * speedForce * dustSpeedMult + slipForce * slipForce * dustSlipMult);
-                    dustEmitters[i].transform.position = wheel.worldHitPos;
-                    dustEmitters[i].transform.LookAt(dustEmitters[i].transform.position + antiGravity, Vector3.forward);
-                    dustEmitters[i].ext_setVelocity(antiGravity * (speedForce + slipForce), Vector3.zero);
-                    dustEmitters[i].ext_setEmissionMinMax(dustMinEmission * dustPower * mult, dustMaxEmission * dustPower * mult);
-                    dustEmitters[i].ext_setSize(dustMinSize * springForce * dustPower, dustMaxSize * springForce * dustPower);
-                    dustEmitters[i].ext_setEmissionEnable(true);
-                    waterEmitters[i].ext_setEmissionEnable(false);
-                }
-                else//not grounded or wheel velocity is below threshold
-                {
-                    dustEmitters[i].ext_setEmissionEnable(false);
-                    waterEmitters[i].ext_setEmissionEnable(false);
+                    emitter.transform.SetPositionAndRotation(wheel.worldHitPos, rotation);
+                    emitter.particles.ext_setVelocity(antiGravity * (speedForce + slipForce));
+                    emitter.particles.ext_setEmissionMinMax(dustMinEmission * dustPower * mult, dustMaxEmission * dustPower * mult);
+                    emitter.particles.ext_setSize(dustMinSize * springForce * dustPower, dustMaxSize * springForce * dustPower);
+                    emitter.setEmitting(true);
+                    if (waterEmitters[i] != null) { waterEmitters[i].setEmitting(false); }
                 }
             }
         }
-        
+
     }
 
     /// <summary>
@@ -515,18 +537,27 @@ namespace KSPWheel
         }
 
         /// <summary>
-        /// Extension method to set the world-space velocity-over-lifetime of the particles, given a start and end velocity.
+        /// Extension method to enable world-space velocity-over-lifetime, see ext_setVelocity
         /// </summary>
         /// <param name="ps"></param>
-        /// <param name="velStart"></param>
-        public static void ext_setVelocity(this ParticleSystem ps, Vector3 velStart, Vector3 velEnd)
+        public static void ext_setupVelocity(this ParticleSystem ps)
         {
             var bs = ps.velocityOverLifetime;
             bs.enabled = true;
             bs.space = ParticleSystemSimulationSpace.World;
-            bs.x = velStart.x;
-            bs.y = velStart.y;
-            bs.z = velStart.z;
+        }
+
+        /// <summary>
+        /// Extension method to set the world-space velocity of the particles.  Requires ext_setupVelocity to be called first.
+        /// </summary>
+        /// <param name="ps"></param>
+        /// <param name="velocity"></param>
+        public static void ext_setVelocity(this ParticleSystem ps, Vector3 velocity)
+        {
+            var bs = ps.velocityOverLifetime;
+            bs.x = velocity.x;
+            bs.y = velocity.y;
+            bs.z = velocity.z;
         }
 
         /// <summary>

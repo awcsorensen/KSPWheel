@@ -44,6 +44,7 @@ namespace KSPWheel
         private float brakeInput;
         private bool supportsAntiLockBrakes;
         private ModuleStatusLight statusLightModule;
+        private KSPWheelTracks[] tracks;
 
         private void brakeLimitUpdated(BaseField field, System.Object obj)
         {
@@ -107,6 +108,7 @@ namespace KSPWheel
         public void Start()
         {
             statusLightModule = part.GetComponent<ModuleStatusLight>();
+            tracks = this.getControllerSubmodules<KSPWheelTracks>();
         }
 
         internal override string getModuleInfo()
@@ -142,7 +144,9 @@ namespace KSPWheel
             brakeInput = bI;
             wheel.antiLockBrakes = supportsAntiLockBrakes && !brakesLocked && antiLockBrakes;
             wheel.antiLockAggressiveness = Mathf.Clamp01(antiLockAggressiveness / 100f);
-            torqueOutput = wheel.brakeTorque = controller.GetScaledMotorTorque(maxBrakeTorque) * brakeInput * (brakeLimit * 0.01f);
+            float release = 0f;
+            if (!brakesLocked && tracks != null && tracks.Length > 0) { release = tracks[0].brakeRelease; }//allow tracks to rotate the vessel while braked
+            torqueOutput = wheel.brakeTorque = controller.GetScaledMotorTorque(maxBrakeTorque) * brakeInput * (brakeLimit * 0.01f) * (1f - release);
         }
 
         internal override void preWheelFrameUpdate()

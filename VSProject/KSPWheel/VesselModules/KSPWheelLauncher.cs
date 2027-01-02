@@ -36,6 +36,7 @@ namespace KSPWheel
         private void OnSceneReady(GameScenes scene)
         {
             leavingFlight = false;
+            KSPWheelSteeringTransfer.reset();
             RegisterButton();
         }
 
@@ -63,6 +64,8 @@ namespace KSPWheel
         {
             leavingFlight = true;
             RemoveButtons();
+            //pick up any changes made to settings.cfg, before the parts of the next scene use them
+            KSPWheelSettingsMenu.reload();
         }
 
         private void RemoveButtons()

@@ -74,6 +74,11 @@ namespace KSPWheel
 
         //wheel axis directions are calculated each frame during update processing
         private Vector3 wF, wR;//contact-patch forward and right directions
+        private Transform wheelTransform;//transform of the wheel game-object
+        private Vector3 wheelPosition;//position of the wheel game-object; this and the rotation are only read from the engine once per update, as that is slow
+        private Quaternion wheelRotation;//rotation of the wheel game-object, excludes the steering angle
+        private float deltaTime;//duration of the current physics tick
+        private Rigidbody hitBody;//rigidbody of the collider that was hit, if any
         private Vector3 wheelUp;//wheel up (suspension) direction
         private Vector3 wheelForward;//wheel forward direction (actual wheel, not contact patch)
         private Vector3 wheelRight;//wheel right direction (actual wheel, not contact patch)
@@ -562,6 +567,30 @@ namespace KSPWheel
         }
 
         /// <summary>
+        /// Position of the wheel game-object, as of the last call to updateWheel() or updatePosition()
+        /// </summary>
+        internal Vector3 position { get { return wheelPosition; } }
+
+        /// <summary>
+        /// Rotation of the wheel game-object (excludes the steering angle), as of the last call to updateWheel() or updatePosition()
+        /// </summary>
+        internal Quaternion rotation { get { return wheelRotation; } }
+
+        /// <summary>
+        /// Reads the current position and rotation.  Already done by updateWheel().
+        /// </summary>
+        internal void updatePosition()
+        {
+            if (wheelTransform == null)
+            {
+                if (wheel == null) { wheel = gameObject; }
+                wheelTransform = wheel.transform;
+            }
+            wheelPosition = wheelTransform.position;
+            wheelRotation = wheelTransform.rotation;
+        }
+
+        /// <summary>
         /// UpdateWheel() should be called by the controlling component/container on every FixedUpdate that this wheel should apply forces for.<para/>
         /// Collider and physics integration can be disabled by simply no longer calling UpdateWheel
         /// </summary>
@@ -572,11 +601,11 @@ namespace KSPWheel
                 //this.rigidBody = gameObject.GetComponentUpwards<Rigidbody>();
                 return;
             }
-            if (this.wheel == null) { this.wheel = this.gameObject; }
-            wheelForward = steeringAngleAppliedByTransform
-                ? wheel.transform.forward
-                : Quaternion.AngleAxis(currentSteeringAngle, wheel.transform.up) * wheel.transform.forward;
-            wheelUp = wheel.transform.up;
+            updatePosition();
+            deltaTime = Time.fixedDeltaTime;
+            wheelForward = wheelRotation * Vector3.forward;
+            wheelUp = wheelRotation * Vector3.up;
+            if (!steeringAngleAppliedByTransform && currentSteeringAngle != 0f) { wheelForward = Quaternion.AngleAxis(currentSteeringAngle, wheelUp) * wheelForward; }
             wheelRight = -Vector3.Cross(wheelForward, wheelUp);
             prevSuspensionCompression = currentSuspensionCompression;
             prevFSpring = localForce.y;
@@ -600,9 +629,10 @@ namespace KSPWheel
                 // where vqWorld is a quaternion with a vector component of the world velocity and w==0
                 // the output being a quaternion with vector component of the local velocity and w==0
                 Vector3 worldVelocityAtHit = rigidBody.GetPointVelocity(hitPoint);
-                if (hitCollider != null && hitCollider.attachedRigidbody != null)
+                hitBody = hitCollider != null ? hitCollider.attachedRigidbody : null;
+                if (hitBody != null)
                 {
-                    worldVelocityAtHit -= hitCollider.attachedRigidbody.GetPointVelocity(hitPoint);
+                    worldVelocityAtHit -= hitBody.GetPointVelocity(hitPoint);
                 }
                 float mag = worldVelocityAtHit.magnitude;
                 localVelocity.z = Vector3.Dot(worldVelocityAtHit.normalized, wF) * mag;
@@ -667,7 +697,7 @@ namespace KSPWheel
             Vector3 calculatedForces;
             if (suspensionNormalForce)
             {
-                calculatedForces = wheel.transform.up * localForce.y;
+                calculatedForces = wheelUp * localForce.y;
             }
             else
             {
@@ -680,12 +710,12 @@ namespace KSPWheel
             if (suspensionForceOffset > 0)
             {
                 float offsetDist = suspensionLength - compressionDistance + wheelRadius;
-                forcePoint = hitPoint + wheel.transform.up * (suspensionForceOffset * offsetDist);
+                forcePoint = hitPoint + wheelUp * (suspensionForceOffset * offsetDist);
             }
             rigidBody.AddForceAtPosition(calculatedForces, forcePoint, ForceMode.Force);
-            if (hitCollider != null && hitCollider.attachedRigidbody != null && !hitCollider.attachedRigidbody.isKinematic)
+            if (hitBody != null && !hitBody.isKinematic)
             {
-                hitCollider.attachedRigidbody.AddForceAtPosition(-calculatedForces, forcePoint, ForceMode.Force);
+                hitBody.AddForceAtPosition(-calculatedForces, forcePoint, ForceMode.Force);
             }
             prevFLong = localForce.z;
             prevFLat = localForce.x;
@@ -742,17 +772,17 @@ namespace KSPWheel
         {
             //velocity change due to motor; if brakes are engaged they can cancel this out the same tick
             //acceleration is in radians/second; only operating on fixedDeltaTime seconds, so only update for that length of time
-            currentAngularVelocity += currentMotorTorque * inertiaInverse * Time.fixedDeltaTime;
+            currentAngularVelocity += currentMotorTorque * inertiaInverse * deltaTime;
             if (currentAngularVelocity != 0)
             {
-                float rotationalDrag = rotationalResistanceCoefficient * currentAngularVelocity * inertiaInverse * Time.fixedDeltaTime;
+                float rotationalDrag = rotationalResistanceCoefficient * currentAngularVelocity * inertiaInverse * deltaTime;
                 rotationalDrag = Mathf.Min(Mathf.Abs(rotationalDrag), Mathf.Abs(currentAngularVelocity)) * Mathf.Sign(currentAngularVelocity);
                 currentAngularVelocity -= rotationalDrag;
             }
             if (currentAngularVelocity != 0)
             {
                 // maximum torque exerted by brakes onto wheel this frame
-                float wBrake = currentBrakeTorque * inertiaInverse * Time.fixedDeltaTime;
+                float wBrake = currentBrakeTorque * inertiaInverse * deltaTime;
                 // clamp the max brake angular change to the current angular velocity
                 wBrake = Mathf.Min(Mathf.Abs(currentAngularVelocity), wBrake) * Mathf.Sign(currentAngularVelocity);
                 // and finally, integrate it into wheel angular velocity
@@ -768,7 +798,7 @@ namespace KSPWheel
         {
             if (useExtHitPoint)
             {
-                float dist = (extHitPoint - wheel.transform.position).magnitude;
+                float dist = (extHitPoint - wheelPosition).magnitude;
                 currentSuspensionCompression = suspensionLength + wheelRadius - dist;
                 hitNormal = extHitNorm;
                 hitPoint = extHitPoint;
@@ -799,7 +829,7 @@ namespace KSPWheel
             float rayLength = suspensionLength + wheelRadius / minGroundDot;
             RaycastHit hit;
             // Cast far enough to reach a sphere-shaped tyre on slopes up to 60 degrees.
-            if (Physics.Raycast(wheel.transform.position, -wheelUp, out hit, rayLength, currentRaycastMask, QueryTriggerInteraction.Ignore))
+            if (Physics.Raycast(wheelPosition, -wheelUp, out hit, rayLength, currentRaycastMask, QueryTriggerInteraction.Ignore))
             {
                 float alignment = Vector3.Dot(hit.normal, wheelUp);
                 if (alignment < minGroundDot) { return false; }
@@ -811,7 +841,7 @@ namespace KSPWheel
                 currentSuspensionCompression = compression;
                 hitNormal = hit.normal;
                 hitCollider = hit.collider;
-                Vector3 centre = wheel.transform.position - wheelUp * (suspensionLength - compression);
+                Vector3 centre = wheelPosition - wheelUp * (suspensionLength - compression);
                 hitPoint = centre - hitNormal * wheelRadius;
                 grounded = true;
                 return true;
@@ -829,7 +859,7 @@ namespace KSPWheel
             RaycastHit hit;
             //need to start cast above max-compression point, to allow for catching the case of @ bump-stop
             float rayOffset = wheelRadius;
-            if (Physics.SphereCast(wheel.transform.position + wheel.transform.up * rayOffset, radius, -wheel.transform.up, out hit, length + rayOffset, currentRaycastMask, QueryTriggerInteraction.Ignore))
+            if (Physics.SphereCast(wheelPosition + wheelUp * rayOffset, radius, -wheelUp, out hit, length + rayOffset, currentRaycastMask, QueryTriggerInteraction.Ignore))
             {
                 currentSuspensionCompression = length + rayOffset - hit.distance;
                 hitNormal = hit.normal;
@@ -864,16 +894,17 @@ namespace KSPWheel
             RaycastHit hit2;
             bool hit1b;
             bool hit2b;
-            Vector3 startPos = wheel.transform.position;
+            Vector3 startPos = wheelPosition;
+            Vector3 transformForward = wheelRotation * Vector3.forward;
             float rayOffset = wheelRadius;
             float rayLength = suspensionLength + rayOffset;
             float capLen = wheelRadius - capRadius;
-            Vector3 worldOffset = wheel.transform.up * rayOffset;//offset it above the wheel by a small amount, in case of hitting bump-stop
-            Vector3 capEnd1 = wheel.transform.position + wheel.transform.forward * capLen;
-            Vector3 capEnd2 = wheel.transform.position - wheel.transform.forward * capLen;
-            Vector3 capBottom = wheel.transform.position - wheel.transform.up * capLen;
-            hit1b = Physics.CapsuleCast(capEnd1 + worldOffset, capBottom + worldOffset, capRadius, -wheel.transform.up, out hit1, rayLength, currentRaycastMask, QueryTriggerInteraction.Ignore);
-            hit2b = Physics.CapsuleCast(capEnd2 + worldOffset, capBottom + worldOffset, capRadius, -wheel.transform.up, out hit2, rayLength, currentRaycastMask, QueryTriggerInteraction.Ignore);
+            Vector3 worldOffset = wheelUp * rayOffset;//offset it above the wheel by a small amount, in case of hitting bump-stop
+            Vector3 capEnd1 = wheelPosition + transformForward * capLen;
+            Vector3 capEnd2 = wheelPosition - transformForward * capLen;
+            Vector3 capBottom = wheelPosition - wheelUp * capLen;
+            hit1b = Physics.CapsuleCast(capEnd1 + worldOffset, capBottom + worldOffset, capRadius, -wheelUp, out hit1, rayLength, currentRaycastMask, QueryTriggerInteraction.Ignore);
+            hit2b = Physics.CapsuleCast(capEnd2 + worldOffset, capBottom + worldOffset, capRadius, -wheelUp, out hit2, rayLength, currentRaycastMask, QueryTriggerInteraction.Ignore);
             if (hit1b || hit2b)
             {
                 if (hit1b && hit2b) { hit = hit1.distance < hit2.distance ? hit1 : hit2; }
@@ -900,7 +931,7 @@ namespace KSPWheel
         {
             // A preloaded spring has no reliable compression history on unpack or deployment.
             vSpring = settleWeight > 0f ? -localVelocity.y
-                : (currentSuspensionCompression - prevSuspensionCompression) / Time.fixedDeltaTime;
+                : (currentSuspensionCompression - prevSuspensionCompression) / deltaTime;
             fDamp = suspensionDamper * vSpring;
             float fSpring = (suspensionSpring * currentSuspensionCompression) + (suspensionSpringExp * suspensionSpring * currentSuspensionCompression * currentSuspensionCompression);
             // Only ease excess preload. Never push harder than the measured compression warrants.
@@ -990,7 +1021,7 @@ namespace KSPWheel
                 return peakSlip;
             }
 
-            float forcePerAngularChange = currentMomentOfInertia * radiusInverse / Time.fixedDeltaTime;
+            float forcePerAngularChange = currentMomentOfInertia * radiusInverse / deltaTime;
             float brakeForce = maxBrakeChange * forcePerAngularChange;
             float forcePerSlip = groundAngularSpeed * forcePerAngularChange;
             if (brakeForce + peakSlip * forcePerSlip >= fwdFrictionCurve.evaluate(peakSlip) * longitudinalFrictionScale)
@@ -1033,14 +1064,14 @@ namespace KSPWheel
         {
             //initial motor/brake torque integration, brakes integrated further after friction applied
             //motor torque applied directly
-            currentAngularVelocity += currentMotorTorque * inertiaInverse * Time.fixedDeltaTime;//acceleration is in radians/second; only operating on 1 * fixedDeltaTime seconds, so only update for that length of time
+            currentAngularVelocity += currentMotorTorque * inertiaInverse * deltaTime;//acceleration is in radians/second; only operating on 1 * fixedDeltaTime seconds, so only update for that length of time
 
             //rolling resistance integration
             if (currentAngularVelocity != 0)
             {
                 float fRollResist = localForce.y * rollingResistanceCoefficient;//rolling resistance force in newtons
                 float tRollResist = fRollResist * wheelRadius;//rolling resistance as a torque
-                float wRollResist = tRollResist * inertiaInverse * Time.fixedDeltaTime;//rolling resistance angular velocity change
+                float wRollResist = tRollResist * inertiaInverse * deltaTime;//rolling resistance angular velocity change
                 wRollResist = Mathf.Min(wRollResist, Mathf.Abs(currentAngularVelocity)) * Mathf.Sign(currentAngularVelocity);
                 currentAngularVelocity -= wRollResist;
             }
@@ -1052,7 +1083,7 @@ namespace KSPWheel
                 //float tRotResist = fRotResist * radiusInverse;
                 //float wRotResist = tRotResist * inertiaInverse * Time.fixedDeltaTime;
                 //currentAngularVelocity -= wRotResist;
-                currentAngularVelocity -= currentAngularVelocity * rotationalResistanceCoefficient * radiusInverse * inertiaInverse * Time.fixedDeltaTime;
+                currentAngularVelocity -= currentAngularVelocity * rotationalResistanceCoefficient * radiusInverse * inertiaInverse * deltaTime;
             }
 
             // Fade out the rolling-speed requirement at low speed so the brakes can hold the craft.
@@ -1063,7 +1094,7 @@ namespace KSPWheel
             float downforce = localForce.y + extSpringForce;
 
             // Maximum braking torque this step, expressed as an angular velocity change.
-            float wBrakeMax = currentBrakeTorque * inertiaInverse * Time.fixedDeltaTime;
+            float wBrakeMax = currentBrakeTorque * inertiaInverse * deltaTime;
             float minimumRollingSpeed = 0f;
             if (useAntiLock)
             {
@@ -1113,11 +1144,11 @@ namespace KSPWheel
             //newtons of force needed to bring wheel to surface speed over one second; radius inverse used to avoid div operations
             // float fDelta = tDelta * radiusInverse; // unused
             //absolute value of the torque needed to bring the wheel to road speed instantaneously/this frame
-            float tTractMax = Mathf.Abs(tDelta) / Time.fixedDeltaTime;
+            float tTractMax = Mathf.Abs(tDelta) / deltaTime;
             if (useAntiLock && vWheelDelta * localVelocity.z < 0f && vWheel * localVelocity.z >= 0f)
             {
                 // The second brake pass can oppose contact torque in this same step.
-                tTractMax += wBrakeDelta * currentMomentOfInertia / Time.fixedDeltaTime;
+                tTractMax += wBrakeDelta * currentMomentOfInertia / deltaTime;
             }
             //newtons needed to bring wheel to ground velocity this frame; radius inverse used to avoid div operations
             float fTractMax = tTractMax * radiusInverse;
@@ -1135,7 +1166,7 @@ namespace KSPWheel
                 tractionTorque = -localForce.z * wheelRadius;
             }
             //use wheel inertia to determine final wheel acceleration from torques; inertia inverse used to avoid div operations; convert to delta-time, as accel is normally radians/s
-            float angularAcceleration = tractionTorque * inertiaInverse * Time.fixedDeltaTime;
+            float angularAcceleration = tractionTorque * inertiaInverse * deltaTime;
             //apply acceleration to wheel angular velocity
             currentAngularVelocity += angularAcceleration;
             // Recheck the remaining brake torque after traction has changed the wheel speed.

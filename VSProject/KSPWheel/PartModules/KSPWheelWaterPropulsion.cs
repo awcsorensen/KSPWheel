@@ -39,7 +39,8 @@ namespace KSPWheel
                     wheel = data.wheel;
                     radius = wheel.radius;
                     data.waterMode = false;
-                    wheelPos = wheel.transform.position - wheel.transform.up * (wheel.length - wheel.compressionDistance);
+                    if (!data.active) { wheel.updatePosition(); }//not updated by the controller
+                    wheelPos = wheel.position - wheel.rotation * Vector3.up * (wheel.length - wheel.compressionDistance);
                     alt = FlightGlobals.getAltitudeAtPos(wheelPos);
                     if (alt > radius)//impossible that wheel contacted surface regardless of orientation
                     {
@@ -74,7 +75,7 @@ namespace KSPWheel
                     //calculate the point and direction of force application
                     surfaceNormal = vessel.mainBody.GetSurfaceNVector(vessel.latitude, vessel.longitude);
                     //wheel-local 'forward' direction, including the steering angle
-                    wheelForward = Quaternion.AngleAxis(wheel.steeringAngle, wheel.transform.up) * wheel.transform.forward;
+                    wheelForward = Quaternion.AngleAxis(wheel.steeringAngle, wheel.rotation * Vector3.up) * (wheel.rotation * Vector3.forward);
                     //surface-local projected wheel 'forward' direction
                     wheelSurfaceForward = wheelForward - surfaceNormal * Vector3.Dot(wheelForward, surfaceNormal);
 

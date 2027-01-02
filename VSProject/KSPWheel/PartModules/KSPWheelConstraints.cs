@@ -14,6 +14,8 @@ namespace KSPWheel.PartModules
         private bool initialized = false;
         private ConstraintData[] constraints;
 
+        internal ConstraintData[] constraintData { get { return constraints; } }
+
         public override void OnLoad(ConfigNode node)
         {
             base.OnLoad(node);
@@ -68,12 +70,14 @@ namespace KSPWheel.PartModules
 
     public class ConstraintData
     {
-        private Transform mover;
-        private Transform target;
+        internal readonly Transform mover;
+        internal readonly Transform target;
         private ConstraintType type = ConstraintType.POSITION;
         private Vector3 mainAxis;
         private Vector3 secAxis;
         private float rOff;
+
+        internal bool isLook { get { return type == ConstraintType.LOOKFREE || type == ConstraintType.LOOKLOCK; } }
 
         public ConstraintData(Part part, ConfigNode node)
         {

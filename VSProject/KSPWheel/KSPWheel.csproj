@@ -108,22 +108,31 @@
     <Compile Include="PartModules\KSPWheelDeployment.cs" />
     <Compile Include="PartModules\KSPWheelDustEffects.cs" />
     <Compile Include="PartModules\KSPWheelExtension.cs" />
+    <Compile Include="PartModules\KSPWheelGlobalSettings.cs" />
+    <Compile Include="PartModules\KSPWheelModelCopies.cs" />
     <Compile Include="PartModules\KSPWheelMotor.cs" />
     <Compile Include="PartModules\KSPWheelAnimationState.cs" />
     <Compile Include="PartModules\KSPWheelMultiMotorUI.cs" />
     <Compile Include="PartModules\KSPWheelRepulsor.cs" />
+    <Compile Include="PartModules\KSPWheelReturnRollers.cs" />
+    <Compile Include="PartModules\KSPWheelRoadWheels.cs" />
     <Compile Include="PartModules\KSPWheelRotation.cs" />
     <Compile Include="PartModules\KSPWheelSettings.cs" />
+    <Compile Include="PartModules\KSPWheelSettingsMenu.cs" />
     <Compile Include="PartModules\KSPWheelSidedModel.cs" />
     <Compile Include="PartModules\KSPWheelSounds.cs" />
     <Compile Include="PartModules\KSPWheelState.cs" />
     <Compile Include="PartModules\KSPWheelSteering.cs" />
+    <Compile Include="PartModules\KSPWheelSteeringTransfer.cs" />
     <Compile Include="PartModules\KSPWheelStrut.cs" />
     <Compile Include="PartModules\KSPWheelStrutFollower.cs" />
     <Compile Include="PartModules\KSPWheelSubmodule.cs" />
     <Compile Include="PartModules\KSPWheelSuspension.cs" />
     <Compile Include="PartModules\KSPWheelTextureSwitch.cs" />
+    <Compile Include="PartModules\KSPWheelTrackBelt.cs" />
+    <Compile Include="PartModules\KSPWheelTrackLength.cs" />
     <Compile Include="PartModules\KSPWheelTracks.cs" />
+    <Compile Include="PartModules\KSPWheelTracksCustomization.cs" />
     <Compile Include="PartModules\KSPWheelTransformRemoval.cs" />
     <Compile Include="PartModules\KSPWheelTreadDirection.cs" />
     <Compile Include="PartModules\KSPWheelVisualClearance.cs" />
@@ -135,6 +144,13 @@
     <Compile Include="VesselModules\KSPWheelPhysicsWarp.cs" />
     <Compile Include="VesselModules\KSPWheelVesselControl.cs" />
     <Compile Include="VesselModules\KSPWheelVesselDebug.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- default settings; written to GameData/KSPWheel/settings.cfg if that file does not exist -->
+    <EmbeddedResource Include="..\..\GameData\KSPWheel\settings.cfg">
+      <Link>settings.cfg</Link>
+      <LogicalName>KSPWheel.settings.cfg</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
     <Folder Include="Properties\" />

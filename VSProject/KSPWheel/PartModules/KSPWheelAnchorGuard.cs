@@ -1,4 +1,5 @@
-using System.Collections;
+﻿using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace KSPWheel
@@ -17,6 +18,7 @@ namespace KSPWheel
         private const float StoppedAngularSpeedSquared = 0.000076154f; // (0.5 degrees/s)^2
         private const float MovingAngularSpeedSquared = 0.00761544f; // (5 degrees/s)^2
         private const float DriveInputThreshold = 0.01f;
+        private const float SearchInterval = 3f; // seconds
 
         private float stoppedSeconds;
         private bool hasKSPWheel;
@@ -24,10 +26,27 @@ namespace KSPWheel
         private bool hasTankSteeringMotor;
         private bool anchorPermitted;
 
+        // Searching all modules of a vessel is slow, so the result is kept until the vessel changes.
+        private readonly List<KSPWheelMotor> motors = new List<KSPWheelMotor>();
+        private bool searchRequired = true;
+        private int searchedPartCount;
+        private float nextSearchTime;
+
         protected override void OnStart()
         {
             base.OnStart();
+            GameEvents.onVesselWasModified.Add(OnVesselModified);
             StartCoroutine(RemovePrematureAnchors());
+        }
+
+        public void OnDestroy()
+        {
+            GameEvents.onVesselWasModified.Remove(OnVesselModified);
+        }
+
+        private void OnVesselModified(Vessel modified)
+        {
+            if (modified == vessel) { searchRequired = true; }
         }
 
         public void FixedUpdate()
@@ -118,24 +137,58 @@ namespace KSPWheel
 
         private void RefreshWheelState()
         {
-            hasKSPWheel = false;
-            hasDrivenMotor = false;
-            hasTankSteeringMotor = false;
-            if (vessel == null || vessel.Parts == null) { return; }
-            foreach (Part part in vessel.Parts)
+            int partCount = vessel == null || vessel.Parts == null ? 0 : vessel.Parts.Count;
+            // The timer is only for changes made by other mods that are not reported to the game.
+            if (searchRequired || partCount != searchedPartCount || Time.fixedTime >= nextSearchTime || !UpdateMotorState())
             {
+                FindWheels(partCount);
+                UpdateMotorState();
+            }
+        }
+
+        private void FindWheels(int partCount)
+        {
+            searchRequired = false;
+            searchedPartCount = partCount;
+            nextSearchTime = Time.fixedTime + SearchInterval;
+            hasKSPWheel = false;
+            motors.Clear();
+            for (int i = 0; i < partCount; i++)
+            {
+                Part part = vessel.Parts[i];
                 if (part == null) { continue; }
                 foreach (PartModule module in part.Modules)
                 {
                     if (module is KSPWheelBase) { hasKSPWheel = true; }
                     KSPWheelMotor motor = module as KSPWheelMotor;
-                    if (motor != null && !motor.motorLocked && motor.motorOutput > 0f)
-                    {
-                        hasDrivenMotor = true;
-                        if (motor.tankSteering && !motor.steeringLocked) { hasTankSteeringMotor = true; }
-                    }
+                    if (motor != null) { motors.Add(motor); }
                 }
             }
+        }
+
+        /// <summary>
+        /// Motors can be locked or limited at any time, so this is checked every tick.
+        /// Returns false if any of the motors are no longer part of this vessel.
+        /// </summary>
+        private bool UpdateMotorState()
+        {
+            hasDrivenMotor = false;
+            hasTankSteeringMotor = false;
+            bool valid = true;
+            for (int i = 0; i < motors.Count; i++)
+            {
+                KSPWheelMotor motor = motors[i];
+                if (motor == null)
+                {
+                    valid = false;
+                    continue;
+                }
+                if (motor.vessel != vessel) { valid = false; }
+                if (motor.motorLocked || motor.motorOutput <= 0f) { continue; }
+                hasDrivenMotor = true;
+                if (motor.tankSteering && !motor.steeringLocked) { hasTankSteeringMotor = true; }
+            }
+            return valid;
         }
     }
 }
